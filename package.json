@@ -1,0 +1,31 @@
+{
+  "name": "ledgerflow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Double-entry financial ledger and idempotent payment state-machine explorer built with Next.js App Router, TypeScript, and Drizzle ORM.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "13.0.6",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "sql.js": "1.8.0",
+    "zod": "3.19.1",
+    "clsx": "1.2.1"
+  },
+  "devDependencies": {
+    "typescript": "4.9.3",
+    "@types/node": "18.11.10",
+    "@types/react": "18.0.25",
+    "@types/react-dom": "18.0.9",
+    "tailwindcss": "3.2.4",
+    "postcss": "8.4.19",
+    "autoprefixer": "10.4.13",
+    "uvu": "0.5.6",
+    "tsx": "3.12.1"
+  }
+}
