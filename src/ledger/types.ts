@@ -169,8 +169,32 @@ export class OverdraftError extends LedgerError {
   }
 }
 
+export class VersionConflictError extends LedgerError {
+  constructor(message: string) {
+    super(message, 'VERSION_CONFLICT', 409);
+  }
+}
+
 export class CurrencyMismatchError extends LedgerError {
   constructor(message: string) {
     super(message, 'CURRENCY_MISMATCH', 422);
+  }
+}
+
+export class IdempotencyConflictError extends LedgerError {
+  constructor(message: string) {
+    super(message, 'IDEMPOTENCY_CONFLICT', 409);
+  }
+}
+
+export class IdempotencyInFlightError extends LedgerError {
+  constructor(message: string) {
+    super(message, 'IDEMPOTENCY_IN_FLIGHT', 409);
+  }
+}
+
+export class InvalidPaymentTransitionError extends LedgerError {
+  constructor(message: string) {
+    super(message, 'INVALID_PAYMENT_TRANSITION', 422);
   }
 }
