@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { RawLedgerDatabase } from '../db/client';
 import { assertSafeMinorAmount, assertValidCurrency, computeBalanceDelta, rowToAccount } from './accounts';
 import { computeEntryHash, GENESIS_HASH } from './hash-chain';
-import { JournalEntryWithLines, LedgerAccount, LedgerError, LedgerLineRecord, OverdraftError, PostJournalRequest, UnbalancedJournalError, VersionConflictError } from './types';
+import { CurrencyMismatchError, JournalEntryWithLines, LedgerAccount, LedgerError, LedgerLineRecord, OverdraftError, PostJournalRequest, UnbalancedJournalError, VersionConflictError } from './types';
 
 export function postJournalEntry(db: RawLedgerDatabase, request: PostJournalRequest): JournalEntryWithLines {
   if (!request.lines || request.lines.length < 2) {
@@ -17,6 +17,9 @@ export function postJournalEntry(db: RawLedgerDatabase, request: PostJournalRequ
   let credits = 0;
   for (const line of request.lines) {
     assertSafeMinorAmount(line.amount);
+    if (!request.fxPair && line.currency && assertValidCurrency(line.currency) !== currency) {
+      throw new CurrencyMismatchError('Mixed currency requires fxPair');
+    }
     if (line.side === 'debit') debits += line.amount;
     else credits += line.amount;
   }
