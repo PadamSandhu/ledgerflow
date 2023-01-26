@@ -120,3 +120,26 @@ export function postJournalEntry(db: RawLedgerDatabase, request: PostJournalRequ
     return { id: entryId, sequence: nextSequence, reference: request.reference, description: request.description, currency, entryKind, prevHash, entryHash, postedAt, lines };
   });
 }
+
+export function listJournalEntries(db: RawLedgerDatabase, limit = 100): JournalEntryWithLines[] {
+  const entries: JournalEntryWithLines[] = [];
+  const stmt = db.raw.prepare('SELECT * FROM journal_entries ORDER BY sequence DESC LIMIT ?');
+  stmt.bind([limit]);
+  while (stmt.step()) {
+    const r = stmt.getAsObject();
+    entries.push({
+      id: String(r.id),
+      sequence: Number(r.sequence),
+      reference: String(r.reference),
+      description: String(r.description),
+      currency: String(r.currency),
+      entryKind: r.entry_kind as 'posted' | 'pending',
+      prevHash: String(r.prev_hash),
+      entryHash: String(r.entry_hash),
+      postedAt: String(r.posted_at),
+      lines: [],
+    });
+  }
+  stmt.free();
+  return entries;
+}
