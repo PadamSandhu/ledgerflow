@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { RawLedgerDatabase } from '../db/client';
 import { assertSafeMinorAmount, assertValidCurrency, computeBalanceDelta, rowToAccount } from './accounts';
 import { computeEntryHash, GENESIS_HASH } from './hash-chain';
-import { JournalEntryWithLines, LedgerAccount, LedgerError, LedgerLineRecord, PostJournalRequest, UnbalancedJournalError } from './types';
+import { JournalEntryWithLines, LedgerAccount, LedgerError, LedgerLineRecord, OverdraftError, PostJournalRequest, UnbalancedJournalError, VersionConflictError } from './types';
 
 export function postJournalEntry(db: RawLedgerDatabase, request: PostJournalRequest): JournalEntryWithLines {
   if (!request.lines || request.lines.length < 2) {
@@ -36,6 +36,28 @@ export function postJournalEntry(db: RawLedgerDatabase, request: PostJournalRequ
         }
         accountMap.set(line.accountId, rowToAccount(stmt.getAsObject()));
         stmt.free();
+      }
+    }
+
+    if (request.expectedVersions) {
+      for (const [acctId, expected] of Object.entries(request.expectedVersions)) {
+        const acct = accountMap.get(acctId);
+        if (acct && acct.version !== expected) {
+          throw new VersionConflictError(`Version conflict on ${acct.code}`);
+        }
+      }
+    }
+
+    const deltas = new Map<string, number>();
+    for (const line of request.lines) {
+      const acct = accountMap.get(line.accountId)!;
+      deltas.set(acct.id, (deltas.get(acct.id) ?? 0) + computeBalanceDelta(acct.normalSide, line.side, line.amount));
+    }
+    for (const [acctId, delta] of deltas.entries()) {
+      const acct = accountMap.get(acctId)!;
+      const projected = (entryKind === 'posted' ? acct.postedBalance : acct.pendingBalance) + delta;
+      if (!acct.allowNegative && projected < 0) {
+        throw new OverdraftError(`Overdraft rejected for ${acct.code}`);
       }
     }
 
