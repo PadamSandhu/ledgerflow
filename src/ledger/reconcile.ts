@@ -1,7 +1,7 @@
 import { RawLedgerDatabase } from '../db/client';
 import { computeBalanceDelta, rowToAccount } from './accounts';
 import { verifyHashChain } from './hash-chain';
-import { AccountReconciliationMismatch, ReconciliationReport } from './types';
+import { AccountReconciliationMismatch, JournalEntryWithLines, LedgerLineRecord, ReconciliationReport } from './types';
 
 export function runReconciliation(db: RawLedgerDatabase): ReconciliationReport {
   const accounts = [];
@@ -54,6 +54,44 @@ export function runReconciliation(db: RawLedgerDatabase): ReconciliationReport {
     }
   }
 
+  const entriesWithLines: JournalEntryWithLines[] = [];
+  const entryStmt = db.raw.prepare('SELECT * FROM journal_entries ORDER BY sequence ASC');
+  while (entryStmt.step()) {
+    const r = entryStmt.getAsObject();
+    entriesWithLines.push({
+      id: String(r.id),
+      sequence: Number(r.sequence),
+      reference: String(r.reference),
+      description: String(r.description),
+      currency: String(r.currency),
+      entryKind: r.entry_kind as 'posted' | 'pending',
+      prevHash: String(r.prev_hash),
+      entryHash: String(r.entry_hash),
+      postedAt: String(r.posted_at),
+      lines: [],
+    });
+  }
+  entryStmt.free();
+  const byId = new Map(entriesWithLines.map((e) => [e.id, e]));
+  const allLineStmt = db.raw.prepare('SELECT * FROM ledger_lines');
+  while (allLineStmt.step()) {
+    const r = allLineStmt.getAsObject();
+    const entry = byId.get(String(r.journal_entry_id));
+    if (entry) {
+      entry.lines.push({
+        id: String(r.id),
+        journalEntryId: entry.id,
+        accountId: String(r.account_id),
+        side: r.side as 'debit' | 'credit',
+        amount: Number(r.amount),
+        currency: String(r.currency),
+        entryKind: r.entry_kind as 'posted' | 'pending',
+        createdAt: String(r.created_at),
+      } as LedgerLineRecord);
+    }
+  }
+  allLineStmt.free();
+
   return {
     isBalanced: totalDebits === totalCredits && accountMismatches.length === 0,
     totalDebits,
@@ -65,7 +103,7 @@ export function runReconciliation(db: RawLedgerDatabase): ReconciliationReport {
     entryCount: 0,
     lineCount,
     accountMismatches,
-    hashChain: verifyHashChain([]),
+    hashChain: verifyHashChain(entriesWithLines),
     checkedAt: new Date().toISOString(),
   };
 }
