@@ -4,7 +4,7 @@ import { createRawLedgerDatabase } from '../src/db/client';
 import { createAccount, ensureChartOfAccounts } from '../src/ledger/accounts';
 import { postJournalEntry } from '../src/ledger/engine';
 import { runReconciliation } from '../src/ledger/reconcile';
-import { UnbalancedJournalError } from '../src/ledger/types';
+import { OverdraftError, UnbalancedJournalError, VersionConflictError } from '../src/ledger/types';
 
 export const ledgerSuite = suite('ledger-core');
 
@@ -44,6 +44,45 @@ ledgerSuite('rejects unbalanced journal entries', async () => {
         ],
       }),
     (err: unknown) => err instanceof UnbalancedJournalError
+  );
+  db.close();
+});
+
+ledgerSuite('blocks overdraft when allowNegative is false', async () => {
+  const db = await createRawLedgerDatabase();
+  const coa = ensureChartOfAccounts(db, 'USD');
+  assert.throws(
+    () =>
+      postJournalEntry(db, {
+        reference: 'overdraft_01',
+        description: 'Attempt negative balance',
+        currency: 'USD',
+        lines: [
+          { accountId: coa['2000'].id, side: 'debit', amount: 500 },
+          { accountId: coa['1000'].id, side: 'credit', amount: 500 },
+        ],
+      }),
+    (err: unknown) => err instanceof OverdraftError
+  );
+  db.close();
+});
+
+ledgerSuite('rejects stale expected account version', async () => {
+  const db = await createRawLedgerDatabase();
+  const coa = ensureChartOfAccounts(db, 'USD');
+  assert.throws(
+    () =>
+      postJournalEntry(db, {
+        reference: 'stale_01',
+        description: 'Wrong version',
+        currency: 'USD',
+        expectedVersions: { [coa['1000'].id]: 99 },
+        lines: [
+          { accountId: coa['1000'].id, side: 'debit', amount: 500 },
+          { accountId: coa['3000'].id, side: 'credit', amount: 500 },
+        ],
+      }),
+    (err: unknown) => err instanceof VersionConflictError
   );
   db.close();
 });
