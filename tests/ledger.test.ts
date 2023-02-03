@@ -86,3 +86,22 @@ ledgerSuite('rejects stale expected account version', async () => {
   );
   db.close();
 });
+
+ledgerSuite('detects journal line tampering via reconciliation hash check', async () => {
+  const db = await createRawLedgerDatabase();
+  const coa = ensureChartOfAccounts(db, 'USD');
+  const e1 = postJournalEntry(db, {
+    reference: 'tamper_1',
+    description: 'Valid entry',
+    currency: 'USD',
+    lines: [
+      { accountId: coa['1000'].id, side: 'debit', amount: 4000 },
+      { accountId: coa['3000'].id, side: 'credit', amount: 4000 },
+    ],
+  });
+  db.raw.run(`UPDATE ledger_lines SET amount = 4500 WHERE journal_entry_id = '${e1.id}'`);
+  const report = runReconciliation(db);
+  assert.is(report.isBalanced, false);
+  assert.is(report.hashChain.valid, false);
+  db.close();
+});
