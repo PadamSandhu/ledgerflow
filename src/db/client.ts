@@ -50,6 +50,39 @@ CREATE TABLE IF NOT EXISTS ledger_lines (
   entry_kind TEXT NOT NULL DEFAULT 'posted',
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY NOT NULL,
+  merchant_id TEXT NOT NULL,
+  merchant_name TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  authorized_amount INTEGER NOT NULL DEFAULT 0,
+  hold_remaining INTEGER NOT NULL DEFAULT 0,
+  captured_amount INTEGER NOT NULL DEFAULT 0,
+  settled_amount INTEGER NOT NULL DEFAULT 0,
+  refunded_amount INTEGER NOT NULL DEFAULT 0,
+  refunded_fee_amount INTEGER NOT NULL DEFAULT 0,
+  fee_bps INTEGER NOT NULL DEFAULT 250,
+  platform_fee_amount INTEGER NOT NULL DEFAULT 0,
+  disputed_amount INTEGER NOT NULL DEFAULT 0,
+  dispute_fee_amount INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_records (
+  key TEXT PRIMARY KEY NOT NULL,
+  operation TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  status TEXT NOT NULL,
+  response_status INTEGER,
+  response_body TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
 `;
 
 let sqlPromise: Promise<SqlJsStatic> | null = null;
