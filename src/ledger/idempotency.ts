@@ -44,8 +44,11 @@ export async function executeIdempotent<T>(
       const existing = stmt.getAsObject();
       stmt.free();
       if (existing.status === 'in_progress') {
-        throw new IdempotencyInFlightError(`Request "${key}" in progress`);
-      }
+        if (String(existing.expires_at) > nowIso) {
+          throw new IdempotencyInFlightError(`Request "${key}" in progress`);
+        }
+        db.raw.run('DELETE FROM idempotency_records WHERE key = ?', [key]);
+      } else {
       if (existing.operation !== options.operation || existing.request_hash !== requestHash) {
         throw new IdempotencyConflictError(`Idempotency-Key "${key}" conflict`);
       }
@@ -55,6 +58,7 @@ export async function executeIdempotent<T>(
         replayed: true,
         requestHash: String(existing.request_hash),
       };
+      }
     }
     stmt.free();
 
