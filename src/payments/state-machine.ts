@@ -1,4 +1,10 @@
-import { InvalidPaymentTransitionError, PaymentAction, PaymentRecord, PaymentStatus } from '../ledger/types';
+import {
+  FeeRefundPolicy,
+  InvalidPaymentTransitionError,
+  PaymentAction,
+  PaymentRecord,
+  PaymentStatus,
+} from '../ledger/types';
 
 export const ALLOWED_TRANSITIONS: Record<PaymentStatus, PaymentAction[]> = {
   created: ['authorize'],
@@ -11,20 +17,114 @@ export const ALLOWED_TRANSITIONS: Record<PaymentStatus, PaymentAction[]> = {
   dispute_lost: [],
 };
 
+export interface TransitionInput {
+  action: PaymentAction;
+  amount?: number;
+  finalCapture?: boolean;
+  feePolicy?: FeeRefundPolicy;
+  disputeFee?: number;
+}
+
+export interface TransitionPlan {
+  nextStatus: PaymentStatus;
+  actionAmount: number;
+  releaseHoldAmount: number;
+  platformFeeDelta: number;
+  netMerchantDelta: number;
+  disputeFeeAmount: number;
+  updates: Partial<PaymentRecord>;
+}
+
+function assertPositiveInt(value: number, label: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw new InvalidPaymentTransitionError(`${label} must be a positive integer in minor units`);
+  }
+  return value;
+}
+
 export function getAvailableActions(payment: PaymentRecord): PaymentAction[] {
   const candidates = ALLOWED_TRANSITIONS[payment.status] ?? [];
   return candidates.filter((action) => {
-    if (action === 'capture') return payment.holdRemaining > 0;
-    if (action === 'refund' || action === 'dispute') return payment.capturedAmount - payment.refundedAmount > 0;
+    if (action === 'capture') {
+      return payment.holdRemaining > 0;
+    }
+    if (action === 'refund' || action === 'dispute') {
+      return payment.capturedAmount - payment.refundedAmount > 0;
+    }
     return true;
   });
 }
 
-export function assertTransitionAllowed(payment: PaymentRecord, action: PaymentAction): void {
+export function planPaymentTransition(payment: PaymentRecord, input: TransitionInput): TransitionPlan {
   const allowed = ALLOWED_TRANSITIONS[payment.status] ?? [];
-  if (!allowed.includes(action)) {
+  if (!allowed.includes(input.action)) {
     throw new InvalidPaymentTransitionError(
-      `Cannot perform "${action}" while payment ${payment.id} is in "${payment.status}" state`
+      `Cannot perform "${input.action}" while payment ${payment.id} is in "${payment.status}" state`
     );
+  }
+
+  switch (input.action) {
+    case 'authorize': {
+      const authAmount = assertPositiveInt(input.amount ?? payment.amount, 'authorization amount');
+      if (authAmount > payment.amount) {
+        throw new InvalidPaymentTransitionError(
+          `Authorization amount (${authAmount}) cannot exceed payment amount (${payment.amount})`
+        );
+      }
+      return {
+        nextStatus: 'authorized',
+        actionAmount: authAmount,
+        releaseHoldAmount: 0,
+        platformFeeDelta: 0,
+        netMerchantDelta: 0,
+        disputeFeeAmount: 0,
+        updates: {
+          status: 'authorized',
+          authorizedAmount: authAmount,
+          holdRemaining: authAmount,
+        },
+      };
+    }
+
+    case 'capture': {
+      if (payment.holdRemaining <= 0) {
+        throw new InvalidPaymentTransitionError(
+          `Payment ${payment.id} has no remaining authorization hold to capture`
+        );
+      }
+      const captureAmount = assertPositiveInt(input.amount ?? payment.holdRemaining, 'capture amount');
+      if (captureAmount > payment.holdRemaining) {
+        throw new InvalidPaymentTransitionError(
+          `Capture amount (${captureAmount}) exceeds remaining authorization hold (${payment.holdRemaining})`
+        );
+      }
+
+      const isFinal = input.finalCapture ?? captureAmount === payment.holdRemaining;
+      const releaseHoldAmount = isFinal ? payment.holdRemaining : captureAmount;
+      const nextHoldRemaining = isFinal ? 0 : payment.holdRemaining - captureAmount;
+
+      const newCapturedTotal = payment.capturedAmount + captureAmount;
+      const targetFeeTotal = Math.round((newCapturedTotal * payment.feeBps) / 10000);
+      const feeDelta = targetFeeTotal - payment.platformFeeAmount;
+      const netMerchantDelta = captureAmount - feeDelta;
+
+      return {
+        nextStatus: 'captured',
+        actionAmount: captureAmount,
+        releaseHoldAmount,
+        platformFeeDelta: feeDelta,
+        netMerchantDelta,
+        disputeFeeAmount: 0,
+        updates: {
+          status: 'captured',
+          capturedAmount: newCapturedTotal,
+          holdRemaining: nextHoldRemaining,
+          platformFeeAmount: targetFeeTotal,
+        },
+      };
+    }
+
+    default:
+      throw new InvalidPaymentTransitionError('Transition not yet implemented');
   }
 }
