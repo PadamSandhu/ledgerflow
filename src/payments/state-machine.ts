@@ -124,6 +124,67 @@ export function planPaymentTransition(payment: PaymentRecord, input: TransitionI
       };
     }
 
+    case 'settle': {
+      const netPayable = payment.capturedAmount - payment.platformFeeAmount;
+      const netAlreadyRefunded = payment.refundedAmount - payment.refundedFeeAmount;
+      const settleAmount = netPayable - netAlreadyRefunded;
+      if (settleAmount <= 0) {
+        throw new InvalidPaymentTransitionError(
+          `Payment ${payment.id} has no remaining merchant payable to settle`
+        );
+      }
+      return {
+        nextStatus: 'settled',
+        actionAmount: settleAmount,
+        releaseHoldAmount: payment.holdRemaining,
+        platformFeeDelta: 0,
+        netMerchantDelta: settleAmount,
+        disputeFeeAmount: 0,
+        updates: {
+          status: 'settled',
+          holdRemaining: 0,
+          settledAmount: settleAmount,
+        },
+      };
+    }
+
+    case 'refund': {
+      const refundable = payment.capturedAmount - payment.refundedAmount;
+      if (refundable <= 0) {
+        throw new InvalidPaymentTransitionError(`Payment ${payment.id} has already been fully refunded`);
+      }
+      const refundAmount = assertPositiveInt(input.amount ?? refundable, 'refund amount');
+      if (refundAmount > refundable) {
+        throw new InvalidPaymentTransitionError(
+          `Refund amount (${refundAmount}) exceeds remaining captured balance (${refundable})`
+        );
+      }
+
+      const policy: FeeRefundPolicy = input.feePolicy ?? 'proportional';
+      const newRefundedTotal = payment.refundedAmount + refundAmount;
+      let feeReversal = 0;
+
+      if (policy === 'proportional' && payment.capturedAmount > 0) {
+        const targetRefundedFee = Math.round((newRefundedTotal * payment.platformFeeAmount) / payment.capturedAmount);
+        feeReversal = targetRefundedFee - payment.refundedFeeAmount;
+      }
+
+      const netMerchantReversal = refundAmount - feeReversal;
+      return {
+        nextStatus: 'refunded',
+        actionAmount: refundAmount,
+        releaseHoldAmount: 0,
+        platformFeeDelta: -feeReversal,
+        netMerchantDelta: -netMerchantReversal,
+        disputeFeeAmount: 0,
+        updates: {
+          status: 'refunded',
+          refundedAmount: newRefundedTotal,
+          refundedFeeAmount: payment.refundedFeeAmount + feeReversal,
+        },
+      };
+    }
+
     default:
       throw new InvalidPaymentTransitionError('Transition not yet implemented');
   }
