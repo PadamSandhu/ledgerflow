@@ -185,7 +185,62 @@ export function planPaymentTransition(payment: PaymentRecord, input: TransitionI
       };
     }
 
-    default:
-      throw new InvalidPaymentTransitionError('Transition not yet implemented');
+    case 'dispute': {
+      const disputable = payment.capturedAmount - payment.refundedAmount;
+      if (disputable <= 0) {
+        throw new InvalidPaymentTransitionError(`Payment ${payment.id} has no remaining captured funds to dispute`);
+      }
+      const disputeAmount = assertPositiveInt(input.amount ?? disputable, 'dispute amount');
+      if (disputeAmount > disputable) {
+        throw new InvalidPaymentTransitionError(
+          `Disputed amount (${disputeAmount}) exceeds remaining net captured balance (${disputable})`
+        );
+      }
+      const disputeFee = input.disputeFee ?? 1500;
+      if (!Number.isSafeInteger(disputeFee) || disputeFee < 0) {
+        throw new InvalidPaymentTransitionError('Dispute fee must be a non-negative integer');
+      }
+      return {
+        nextStatus: 'disputed',
+        actionAmount: disputeAmount,
+        releaseHoldAmount: 0,
+        platformFeeDelta: 0,
+        netMerchantDelta: 0,
+        disputeFeeAmount: disputeFee,
+        updates: {
+          status: 'disputed',
+          disputedAmount: disputeAmount,
+          disputeFeeAmount: disputeFee,
+        },
+      };
+    }
+
+    case 'resolve_dispute_won': {
+      return {
+        nextStatus: 'dispute_won',
+        actionAmount: payment.disputedAmount,
+        releaseHoldAmount: 0,
+        platformFeeDelta: 0,
+        netMerchantDelta: 0,
+        disputeFeeAmount: payment.disputeFeeAmount,
+        updates: {
+          status: 'dispute_won',
+        },
+      };
+    }
+
+    case 'resolve_dispute_lost': {
+      return {
+        nextStatus: 'dispute_lost',
+        actionAmount: payment.disputedAmount,
+        releaseHoldAmount: 0,
+        platformFeeDelta: 0,
+        netMerchantDelta: 0,
+        disputeFeeAmount: payment.disputeFeeAmount,
+        updates: {
+          status: 'dispute_lost',
+        },
+      };
+    }
   }
 }
