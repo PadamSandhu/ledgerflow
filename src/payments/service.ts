@@ -1,7 +1,9 @@
 import crypto from 'crypto';
 import { RawLedgerDatabase } from '../db/client';
-import { assertSafeMinorAmount, assertValidCurrency, ensureChartOfAccounts } from '../ledger/accounts';
-import { LedgerError, PaymentRecord } from '../ledger/types';
+import { assertSafeMinorAmount, assertValidCurrency, ensureChartOfAccounts, STANDARD_ACCOUNT_CODES } from '../ledger/accounts';
+import { postJournalEntry } from '../ledger/engine';
+import { planPaymentTransition } from './state-machine';
+import { LedgerError, PaymentAction, PaymentRecord } from '../ledger/types';
 
 export interface CreatePaymentInput {
   id?: string;
@@ -79,4 +81,64 @@ export async function createPayment(db: RawLedgerDatabase, input: CreatePaymentI
     [payment.id, payment.merchantId, payment.merchantName, currency, payment.amount, payment.feeBps, 'created', now, now]
   );
   return { payment };
+}
+
+export async function transitionPayment(
+  db: RawLedgerDatabase,
+  paymentId: string,
+  input: { action: PaymentAction; amount?: number; finalCapture?: boolean }
+): Promise<{ payment: PaymentRecord }> {
+  const current = getPayment(db, paymentId);
+  const plan = planPaymentTransition(current, input);
+  const coa = ensureChartOfAccounts(db, current.currency);
+  const now = new Date().toISOString();
+
+  if (input.action === 'authorize') {
+    postJournalEntry(db, {
+      reference: current.id,
+      description: `Authorization hold for ${current.merchantName}`,
+      currency: current.currency,
+      entryKind: 'pending',
+      postedAt: now,
+      lines: [
+        { accountId: coa[STANDARD_ACCOUNT_CODES.AUTH_HOLD_RECEIVABLE].id, side: 'debit', amount: plan.actionAmount },
+        { accountId: coa[STANDARD_ACCOUNT_CODES.PENDING_AUTH_HOLD].id, side: 'credit', amount: plan.actionAmount },
+      ],
+    });
+  } else if (input.action === 'capture') {
+    if (plan.releaseHoldAmount > 0) {
+      postJournalEntry(db, {
+        reference: current.id,
+        description: `Release hold on capture (${current.id})`,
+        currency: current.currency,
+        entryKind: 'pending',
+        postedAt: now,
+        lines: [
+          { accountId: coa[STANDARD_ACCOUNT_CODES.PENDING_AUTH_HOLD].id, side: 'debit', amount: plan.releaseHoldAmount },
+          { accountId: coa[STANDARD_ACCOUNT_CODES.AUTH_HOLD_RECEIVABLE].id, side: 'credit', amount: plan.releaseHoldAmount },
+        ],
+      });
+    }
+    postJournalEntry(db, {
+      reference: current.id,
+      description: `Capture payment for ${current.merchantName}`,
+      currency: current.currency,
+      entryKind: 'posted',
+      postedAt: now,
+      lines: [
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'debit', amount: plan.actionAmount },
+        { accountId: coa[STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE].id, side: 'credit', amount: plan.netMerchantDelta },
+        ...(plan.platformFeeDelta > 0
+          ? [{ accountId: coa[STANDARD_ACCOUNT_CODES.PLATFORM_FEE_REVENUE].id, side: 'credit' as const, amount: plan.platformFeeDelta }]
+          : []),
+      ],
+    });
+  }
+
+  const next = { ...current, ...plan.updates, version: current.version + 1, updatedAt: now };
+  db.raw.run(
+    'UPDATE payments SET status = ?, authorized_amount = ?, hold_remaining = ?, captured_amount = ?, platform_fee_amount = ?, version = ?, updated_at = ? WHERE id = ?',
+    [next.status, next.authorizedAmount, next.holdRemaining, next.capturedAmount, next.platformFeeAmount, next.version, now, paymentId]
+  );
+  return { payment: next };
 }
