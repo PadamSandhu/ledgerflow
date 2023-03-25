@@ -133,12 +133,40 @@ export async function transitionPayment(
           : []),
       ],
     });
+  } else if (input.action === 'settle') {
+    postJournalEntry(db, {
+      reference: current.id,
+      description: `Settle merchant payable (${current.merchantName})`,
+      currency: current.currency,
+      entryKind: 'posted',
+      postedAt: now,
+      lines: [
+        { accountId: coa[STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE].id, side: 'debit', amount: plan.actionAmount },
+        { accountId: coa[STANDARD_ACCOUNT_CODES.SETTLEMENT_BANK_CLEARING].id, side: 'credit', amount: plan.actionAmount },
+      ],
+    });
+  } else if (input.action === 'refund') {
+    const liabilityCode =
+      current.settledAmount > 0 ? STANDARD_ACCOUNT_CODES.SETTLEMENT_BANK_CLEARING : STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE;
+    const feeRev = Math.abs(plan.platformFeeDelta);
+    postJournalEntry(db, {
+      reference: current.id,
+      description: `Refund payment (${current.merchantName})`,
+      currency: current.currency,
+      entryKind: 'posted',
+      postedAt: now,
+      lines: [
+        { accountId: coa[liabilityCode].id, side: 'debit', amount: Math.abs(plan.netMerchantDelta) },
+        ...(feeRev > 0 ? [{ accountId: coa[STANDARD_ACCOUNT_CODES.PLATFORM_FEE_REVENUE].id, side: 'debit' as const, amount: feeRev }] : []),
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'credit', amount: plan.actionAmount },
+      ],
+    });
   }
 
   const next = { ...current, ...plan.updates, version: current.version + 1, updatedAt: now };
   db.raw.run(
-    'UPDATE payments SET status = ?, authorized_amount = ?, hold_remaining = ?, captured_amount = ?, platform_fee_amount = ?, version = ?, updated_at = ? WHERE id = ?',
-    [next.status, next.authorizedAmount, next.holdRemaining, next.capturedAmount, next.platformFeeAmount, next.version, now, paymentId]
+    'UPDATE payments SET status = ?, authorized_amount = ?, hold_remaining = ?, captured_amount = ?, settled_amount = ?, refunded_amount = ?, refunded_fee_amount = ?, platform_fee_amount = ?, version = ?, updated_at = ? WHERE id = ?',
+    [next.status, next.authorizedAmount, next.holdRemaining, next.capturedAmount, next.settledAmount, next.refundedAmount, next.refundedFeeAmount, next.platformFeeAmount, next.version, now, paymentId]
   );
   return { payment: next };
 }
