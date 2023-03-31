@@ -161,12 +161,51 @@ export async function transitionPayment(
         { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'credit', amount: plan.actionAmount },
       ],
     });
+
+  } else if (input.action === 'dispute') {
+    postJournalEntry(db, {
+      reference: current.id,
+      description: `Chargeback reserve (${current.merchantName})`,
+      currency: current.currency,
+      entryKind: 'posted',
+      postedAt: now,
+      lines: [
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE].id, side: 'debit', amount: plan.actionAmount + plan.disputeFeeAmount },
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'credit', amount: plan.actionAmount },
+        ...(plan.disputeFeeAmount > 0 ? [{ accountId: coa[STANDARD_ACCOUNT_CODES.DISPUTE_FEE_REVENUE].id, side: 'credit' as const, amount: plan.disputeFeeAmount }] : []),
+      ],
+    });
+  } else if (input.action === 'resolve_dispute_won') {
+    postJournalEntry(db, {
+      reference: current.id,
+      description: `Dispute won (${current.merchantName})`,
+      currency: current.currency,
+      entryKind: 'posted',
+      postedAt: now,
+      lines: [
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'debit', amount: plan.actionAmount },
+        ...(plan.disputeFeeAmount > 0 ? [{ accountId: coa[STANDARD_ACCOUNT_CODES.DISPUTE_FEE_REVENUE].id, side: 'debit' as const, amount: plan.disputeFeeAmount }] : []),
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE].id, side: 'credit', amount: plan.actionAmount + plan.disputeFeeAmount },
+      ],
+    });
+  } else if (input.action === 'resolve_dispute_lost') {
+    postJournalEntry(db, {
+      reference: current.id,
+      description: `Dispute lost write-off (${current.merchantName})`,
+      currency: current.currency,
+      entryKind: 'posted',
+      postedAt: now,
+      lines: [
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_WRITEOFF_EXPENSE].id, side: 'debit', amount: plan.actionAmount + plan.disputeFeeAmount },
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE].id, side: 'credit', amount: plan.actionAmount + plan.disputeFeeAmount },
+      ],
+    });
   }
 
   const next = { ...current, ...plan.updates, version: current.version + 1, updatedAt: now };
   db.raw.run(
-    'UPDATE payments SET status = ?, authorized_amount = ?, hold_remaining = ?, captured_amount = ?, settled_amount = ?, refunded_amount = ?, refunded_fee_amount = ?, platform_fee_amount = ?, version = ?, updated_at = ? WHERE id = ?',
-    [next.status, next.authorizedAmount, next.holdRemaining, next.capturedAmount, next.settledAmount, next.refundedAmount, next.refundedFeeAmount, next.platformFeeAmount, next.version, now, paymentId]
+    'UPDATE payments SET status = ?, authorized_amount = ?, hold_remaining = ?, captured_amount = ?, settled_amount = ?, refunded_amount = ?, refunded_fee_amount = ?, platform_fee_amount = ?, disputed_amount = ?, dispute_fee_amount = ?, version = ?, updated_at = ? WHERE id = ?',
+    [next.status, next.authorizedAmount, next.holdRemaining, next.capturedAmount, next.settledAmount, next.refundedAmount, next.refundedFeeAmount, next.platformFeeAmount, next.disputedAmount, next.disputeFeeAmount, next.version, now, paymentId]
   );
   return { payment: next };
 }
