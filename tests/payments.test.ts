@@ -44,3 +44,22 @@ paymentsSuite('rejects refunding uncaptured authorization hold', async () => {
   assert.is(rejected, true);
   db.close();
 });
+
+paymentsSuite('maintains balanced trial balance across mixed lifecycle runs', async () => {
+  const db = await createRawLedgerDatabase();
+  for (let i = 0; i < 10; i += 1) {
+    const { payment } = await createPayment(db, {
+      merchantId: `merch_${i}`,
+      merchantName: `Merchant ${i}`,
+      currency: i % 2 === 0 ? 'USD' : 'EUR',
+      amount: 5000 + i * 500,
+    });
+    await transitionPayment(db, payment.id, { action: 'authorize' });
+    await transitionPayment(db, payment.id, { action: 'capture' });
+    await transitionPayment(db, payment.id, { action: 'settle' });
+  }
+  const report = runReconciliation(db);
+  assert.is(report.isBalanced, true);
+  assert.is(report.hashChain.valid, true);
+  db.close();
+});
