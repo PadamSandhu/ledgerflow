@@ -29,7 +29,7 @@ export function JournalEntryTable({
               : 'border-rose-300 bg-rose-50 text-rose-800'
           }`}
         >
-          {chainValid ? 'Chain Verified' : 'Chain Error'}
+          {chainValid ? 'SHA-256 Chain Verified' : 'Chain Integrity Alert'}
         </span>
       </div>
 
