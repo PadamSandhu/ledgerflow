@@ -78,6 +78,10 @@ export function TAccountCard({ account, recentLines = [] }: TAccountCardProps) {
         </div>
       </div>
 
+      <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-4 py-1.5 text-[11px] text-slate-500">
+        <span>{account.allowNegative ? 'Overdraft permitted' : 'Overdraft guarded'}</span>
+        <span className="font-mono">v{account.version}</span>
+      </div>
     </div>
   );
 }
