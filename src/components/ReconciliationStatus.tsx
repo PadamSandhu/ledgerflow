@@ -74,6 +74,50 @@ export function ReconciliationStatus({ report }: ReconciliationStatusProps) {
           </div>
         </div>
       </div>
+
+      {currencies.length > 0 && (
+        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-slate-600">
+            Currency Trial Balance
+          </div>
+          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+            <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="px-4 py-2">Currency</th>
+                <th className="px-4 py-2">Posted Debits</th>
+                <th className="px-4 py-2">Posted Credits</th>
+                <th className="px-4 py-2">Pending Debits</th>
+                <th className="px-4 py-2">Pending Credits</th>
+                <th className="px-4 py-2">Invariant</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 font-mono">
+              {currencies.map(([currency, bucket]) => {
+                const balanced =
+                  bucket.debits === bucket.credits && bucket.pendingDebits === bucket.pendingCredits;
+                return (
+                  <tr key={currency}>
+                    <td className="px-4 py-2.5 font-semibold text-slate-900">{currency}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{formatMinorUnits(bucket.debits, currency)}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{formatMinorUnits(bucket.credits, currency)}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{formatMinorUnits(bucket.pendingDebits, currency)}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{formatMinorUnits(bucket.pendingCredits, currency)}</td>
+                    <td className="px-4 py-2.5">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                          balanced ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                        }`}
+                      >
+                        {balanced ? 'BALANCED' : 'UNBALANCED'}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
