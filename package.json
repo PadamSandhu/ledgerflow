@@ -1,6 +1,6 @@
 {
   "name": "ledgerflow",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "private": true,
   "description": "Double-entry financial ledger and idempotent payment state-machine explorer built with Next.js App Router, TypeScript, and Drizzle ORM.",
   "scripts": {
@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "seed": "tsx scripts/seed.ts",
     "test": "tsx tests/run.ts"
   },
   "dependencies": {
