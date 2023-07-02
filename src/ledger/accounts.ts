@@ -1,6 +1,28 @@
 import crypto from 'crypto';
-import { RawLedgerDatabase } from '../db/client';
-import { AccountType, BalanceSide, CurrencyMismatchError, LedgerAccount, LedgerError } from './types';
+import { and, asc, eq, InferModel } from 'drizzle-orm';
+import { LedgerDatabase } from '../db/client';
+import { accounts } from '../db/schema';
+import {
+  AccountType,
+  BalanceSide,
+  CurrencyMismatchError,
+  LedgerAccount,
+  LedgerError,
+} from './types';
+
+export function mapAccountRow(row: InferModel<typeof accounts>): LedgerAccount {
+  return {
+    ...row,
+    allowNegative: Boolean(row.allowNegative),
+  };
+}
+
+export interface AccountTemplate {
+  code: string;
+  name: string;
+  type: AccountType;
+  allowNegative?: boolean;
+}
 
 export const STANDARD_ACCOUNT_CODES = {
   CARD_NETWORK_CLEARING: '1000',
@@ -17,19 +39,19 @@ export const STANDARD_ACCOUNT_CODES = {
   CHARGEBACK_WRITEOFF_EXPENSE: '5000',
 } as const;
 
-export const STANDARD_CHART_OF_ACCOUNTS: Array<{ code: string; name: string; type: AccountType }> = [
-  { code: STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING, name: 'Card Network Clearing', type: 'asset' },
-  { code: STANDARD_ACCOUNT_CODES.AUTH_HOLD_RECEIVABLE, name: 'Authorization Hold Receivable', type: 'asset' },
-  { code: STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE, name: 'Chargeback Escrow Reserve', type: 'asset' },
-  { code: STANDARD_ACCOUNT_CODES.FX_CLEARING_ASSET, name: 'FX Clearing Transit Asset', type: 'asset' },
-  { code: STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE, name: 'Merchant Payable', type: 'liability' },
-  { code: STANDARD_ACCOUNT_CODES.PENDING_AUTH_HOLD, name: 'Pending Authorization Hold', type: 'liability' },
-  { code: STANDARD_ACCOUNT_CODES.SETTLEMENT_BANK_CLEARING, name: 'Settlement Bank Clearing', type: 'liability' },
-  { code: STANDARD_ACCOUNT_CODES.FX_CLEARING_LIABILITY, name: 'FX Clearing Transit Liability', type: 'liability' },
-  { code: STANDARD_ACCOUNT_CODES.PLATFORM_EQUITY, name: 'Platform Operating Equity', type: 'equity' },
-  { code: STANDARD_ACCOUNT_CODES.PLATFORM_FEE_REVENUE, name: 'Platform Fee Revenue', type: 'revenue' },
-  { code: STANDARD_ACCOUNT_CODES.DISPUTE_FEE_REVENUE, name: 'Dispute Fee Revenue', type: 'revenue' },
-  { code: STANDARD_ACCOUNT_CODES.CHARGEBACK_WRITEOFF_EXPENSE, name: 'Chargeback Write-off Expense', type: 'expense' },
+export const STANDARD_CHART_OF_ACCOUNTS: AccountTemplate[] = [
+  { code: STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING, name: 'Card Network Clearing', type: 'asset', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.AUTH_HOLD_RECEIVABLE, name: 'Authorization Hold Receivable', type: 'asset', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE, name: 'Chargeback Escrow Reserve', type: 'asset', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.FX_CLEARING_ASSET, name: 'FX Clearing Transit Asset', type: 'asset', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE, name: 'Merchant Payable', type: 'liability', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.PENDING_AUTH_HOLD, name: 'Pending Authorization Hold', type: 'liability', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.SETTLEMENT_BANK_CLEARING, name: 'Settlement Bank Clearing', type: 'liability', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.FX_CLEARING_LIABILITY, name: 'FX Clearing Transit Liability', type: 'liability', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.PLATFORM_EQUITY, name: 'Platform Operating Equity', type: 'equity', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.PLATFORM_FEE_REVENUE, name: 'Platform Fee Revenue', type: 'revenue', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.DISPUTE_FEE_REVENUE, name: 'Dispute Fee Revenue', type: 'revenue', allowNegative: false },
+  { code: STANDARD_ACCOUNT_CODES.CHARGEBACK_WRITEOFF_EXPENSE, name: 'Chargeback Write-off Expense', type: 'expense', allowNegative: false },
 ];
 
 export function normalBalanceSide(type: AccountType): BalanceSide {
@@ -55,35 +77,39 @@ export function computeBalanceDelta(normalSide: BalanceSide, lineSide: BalanceSi
   return normalSide === lineSide ? amount : -amount;
 }
 
-export function rowToAccount(row: Record<string, unknown>): LedgerAccount {
-  return {
-    id: String(row.id),
-    code: String(row.code),
-    name: String(row.name),
-    type: row.type as AccountType,
-    normalSide: row.normal_side as BalanceSide,
-    currency: String(row.currency),
-    postedBalance: Number(row.posted_balance),
-    pendingBalance: Number(row.pending_balance),
-    allowNegative: Boolean(row.allow_negative),
-    version: Number(row.version),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
-  };
-}
-
 export function createAccount(
-  db: RawLedgerDatabase,
-  input: { code: string; name: string; type: AccountType; currency: string; allowNegative?: boolean }
+  ledgerDb: LedgerDatabase,
+  input: {
+    id?: string;
+    code: string;
+    name: string;
+    type: AccountType;
+    currency: string;
+    allowNegative?: boolean;
+    now?: string;
+  }
 ): LedgerAccount {
   const currency = assertValidCurrency(input.currency);
-  const now = new Date().toISOString();
-  const account: LedgerAccount = {
-    id: `acct_${crypto.randomUUID()}`,
+  const normalSide = normalBalanceSide(input.type);
+  const now = input.now ?? new Date().toISOString();
+  const id = input.id ?? `acct_${crypto.randomUUID()}`;
+
+  const existing = ledgerDb.db
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.code, input.code), eq(accounts.currency, currency)))
+    .get();
+
+  if (existing) {
+    throw new LedgerError(`Account ${input.code} (${currency}) already exists`, 'DUPLICATE_ACCOUNT', 409);
+  }
+
+  const record: LedgerAccount = {
+    id,
     code: input.code,
     name: input.name,
     type: input.type,
-    normalSide: normalBalanceSide(input.type),
+    normalSide,
     currency,
     postedBalance: 0,
     pendingBalance: 0,
@@ -92,27 +118,92 @@ export function createAccount(
     createdAt: now,
     updatedAt: now,
   };
-  db.raw.run(
-    `INSERT INTO accounts (id, code, name, type, normal_side, currency, posted_balance, pending_balance, allow_negative, version, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 1, ?, ?)`,
-    [account.id, account.code, account.name, account.type, account.normalSide, currency, account.allowNegative ? 1 : 0, now, now]
-  );
-  return account;
+
+  ledgerDb.db
+    .insert(accounts)
+    .values({ ...record, allowNegative: record.allowNegative ? 1 : 0 })
+    .run();
+  ledgerDb.flush();
+  return record;
 }
 
-export function ensureChartOfAccounts(db: RawLedgerDatabase, currency = 'USD'): Record<string, LedgerAccount> {
-  const norm = assertValidCurrency(currency);
-  const out: Record<string, LedgerAccount> = {};
-  for (const tpl of STANDARD_CHART_OF_ACCOUNTS) {
-    const stmt = db.raw.prepare('SELECT * FROM accounts WHERE code = ? AND currency = ?');
-    stmt.bind([tpl.code, norm]);
-    if (stmt.step()) {
-      out[tpl.code] = rowToAccount(stmt.getAsObject());
-      stmt.free();
-    } else {
-      stmt.free();
-      out[tpl.code] = createAccount(db, { code: tpl.code, name: tpl.name, type: tpl.type, currency: norm });
-    }
+export function getAccountById(ledgerDb: LedgerDatabase, id: string): LedgerAccount {
+  const row = ledgerDb.db.select().from(accounts).where(eq(accounts.id, id)).get();
+  if (!row) {
+    throw new LedgerError(`Account not found: ${id}`, 'ACCOUNT_NOT_FOUND', 404);
   }
-  return out;
+  return mapAccountRow(row);
+}
+
+export function getAccountByCode(ledgerDb: LedgerDatabase, code: string, currency: string): LedgerAccount {
+  const normalizedCurrency = assertValidCurrency(currency);
+  const row = ledgerDb.db
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.code, code), eq(accounts.currency, normalizedCurrency)))
+    .get();
+  if (!row) {
+    throw new LedgerError(`Account ${code} (${normalizedCurrency}) not found`, 'ACCOUNT_NOT_FOUND', 404);
+  }
+  return mapAccountRow(row);
+}
+
+export function listAccounts(ledgerDb: LedgerDatabase, currency?: string): LedgerAccount[] {
+  if (currency) {
+    const normalizedCurrency = assertValidCurrency(currency);
+    return ledgerDb.db
+      .select()
+      .from(accounts)
+      .where(eq(accounts.currency, normalizedCurrency))
+      .orderBy(asc(accounts.code))
+      .all()
+      .map(mapAccountRow);
+  }
+  return ledgerDb.db
+    .select()
+    .from(accounts)
+    .orderBy(asc(accounts.currency), asc(accounts.code))
+    .all()
+    .map(mapAccountRow);
+}
+
+export function ensureChartOfAccounts(ledgerDb: LedgerDatabase, currency = 'USD'): Record<string, LedgerAccount> {
+  const normalizedCurrency = assertValidCurrency(currency);
+  const result: Record<string, LedgerAccount> = {};
+
+  ledgerDb.transaction((tx) => {
+    const now = new Date().toISOString();
+    for (const template of STANDARD_CHART_OF_ACCOUNTS) {
+      const existing = tx
+        .select()
+        .from(accounts)
+        .where(and(eq(accounts.code, template.code), eq(accounts.currency, normalizedCurrency)))
+        .get();
+
+      if (existing) {
+        result[template.code] = mapAccountRow(existing);
+      } else {
+        const created: LedgerAccount = {
+          id: `acct_${normalizedCurrency.toLowerCase()}_${template.code}`,
+          code: template.code,
+          name: template.name,
+          type: template.type,
+          normalSide: normalBalanceSide(template.type),
+          currency: normalizedCurrency,
+          postedBalance: 0,
+          pendingBalance: 0,
+          allowNegative: Boolean(template.allowNegative),
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        };
+        tx.insert(accounts)
+          .values({ ...created, allowNegative: created.allowNegative ? 1 : 0 })
+          .run();
+        result[template.code] = created;
+      }
+    }
+  });
+
+  return result;
 }
