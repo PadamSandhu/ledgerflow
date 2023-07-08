@@ -1,9 +1,25 @@
 import crypto from 'crypto';
-import { RawLedgerDatabase } from '../db/client';
-import { assertSafeMinorAmount, assertValidCurrency, ensureChartOfAccounts, STANDARD_ACCOUNT_CODES } from '../ledger/accounts';
-import { postJournalEntry } from '../ledger/engine';
-import { planPaymentTransition } from './state-machine';
-import { LedgerError, PaymentAction, PaymentRecord } from '../ledger/types';
+import { and, desc, eq } from 'drizzle-orm';
+import { LedgerDatabase } from '../db/client';
+import { payments } from '../db/schema';
+import {
+  assertSafeMinorAmount,
+  assertValidCurrency,
+  ensureChartOfAccounts,
+  STANDARD_ACCOUNT_CODES,
+} from '../ledger/accounts';
+import { getJournalEntriesByReference, postJournalEntry } from '../ledger/engine';
+import { executeIdempotent } from '../ledger/idempotency';
+import {
+  FeeRefundPolicy,
+  JournalEntryWithLines,
+  JournalLineInput,
+  LedgerError,
+  PaymentAction,
+  PaymentRecord,
+  VersionConflictError,
+} from '../ledger/types';
+import { planPaymentTransition, TransitionPlan } from './state-machine';
 
 export interface CreatePaymentInput {
   id?: string;
@@ -14,198 +30,391 @@ export interface CreatePaymentInput {
   feeBps?: number;
 }
 
-export function rowToPayment(r: Record<string, unknown>): PaymentRecord {
-  return {
-    id: String(r.id),
-    merchantId: String(r.merchant_id),
-    merchantName: String(r.merchant_name),
-    currency: String(r.currency),
-    amount: Number(r.amount),
-    authorizedAmount: Number(r.authorized_amount),
-    holdRemaining: Number(r.hold_remaining),
-    capturedAmount: Number(r.captured_amount),
-    settledAmount: Number(r.settled_amount),
-    refundedAmount: Number(r.refunded_amount),
-    refundedFeeAmount: Number(r.refunded_fee_amount),
-    feeBps: Number(r.fee_bps),
-    platformFeeAmount: Number(r.platform_fee_amount),
-    disputedAmount: Number(r.disputed_amount),
-    disputeFeeAmount: Number(r.dispute_fee_amount),
-    status: r.status as PaymentRecord['status'],
-    version: Number(r.version),
-    createdAt: String(r.created_at),
-    updatedAt: String(r.updated_at),
-  };
+export interface TransitionPaymentInput {
+  action: PaymentAction;
+  amount?: number;
+  finalCapture?: boolean;
+  feePolicy?: FeeRefundPolicy;
+  disputeFee?: number;
 }
 
-export function getPayment(db: RawLedgerDatabase, paymentId: string): PaymentRecord {
-  const stmt = db.raw.prepare('SELECT * FROM payments WHERE id = ?');
-  stmt.bind([paymentId]);
-  if (!stmt.step()) {
-    stmt.free();
+export interface PaymentMutationResult {
+  payment: PaymentRecord;
+  journalEntries: JournalEntryWithLines[];
+  replayed: boolean;
+}
+
+export function getPayment(ledgerDb: LedgerDatabase, paymentId: string): PaymentRecord {
+  const row = ledgerDb.db.select().from(payments).where(eq(payments.id, paymentId)).get();
+  if (!row) {
     throw new LedgerError(`Payment not found: ${paymentId}`, 'PAYMENT_NOT_FOUND', 404);
   }
-  const payment = rowToPayment(stmt.getAsObject());
-  stmt.free();
-  return payment;
+  return row;
 }
 
-export async function createPayment(db: RawLedgerDatabase, input: CreatePaymentInput): Promise<{ payment: PaymentRecord }> {
+export function listPayments(ledgerDb: LedgerDatabase): PaymentRecord[] {
+  return ledgerDb.db.select().from(payments).orderBy(desc(payments.createdAt)).all();
+}
+
+export function getPaymentJournalEntries(ledgerDb: LedgerDatabase, paymentId: string): JournalEntryWithLines[] {
+  return getJournalEntriesByReference(ledgerDb, paymentId);
+}
+
+async function maybeIdempotent<T>(
+  ledgerDb: LedgerDatabase,
+  idempotencyKey: string | undefined,
+  operation: string,
+  payload: unknown,
+  successStatus: number,
+  fn: () => T
+): Promise<{ result: T; replayed: boolean }> {
+  if (!idempotencyKey) {
+    return { result: fn(), replayed: false };
+  }
+  const executed = await executeIdempotent(
+    ledgerDb,
+    { key: idempotencyKey, operation, payload, successStatus },
+    fn
+  );
+  return { result: executed.body, replayed: executed.replayed };
+}
+
+export async function createPayment(
+  ledgerDb: LedgerDatabase,
+  input: CreatePaymentInput,
+  idempotencyKey?: string
+): Promise<PaymentMutationResult> {
   const currency = assertValidCurrency(input.currency);
   assertSafeMinorAmount(input.amount, 'payment.amount');
-  ensureChartOfAccounts(db, currency);
-  const now = new Date().toISOString();
-  const payment: PaymentRecord = {
-    id: input.id ?? `pay_${crypto.randomUUID().slice(0, 12)}`,
-    merchantId: input.merchantId,
-    merchantName: input.merchantName,
-    currency,
-    amount: input.amount,
-    authorizedAmount: 0,
-    holdRemaining: 0,
-    capturedAmount: 0,
-    settledAmount: 0,
-    refundedAmount: 0,
-    refundedFeeAmount: 0,
-    feeBps: input.feeBps ?? 250,
-    platformFeeAmount: 0,
-    disputedAmount: 0,
-    disputeFeeAmount: 0,
-    status: 'created',
-    version: 1,
-    createdAt: now,
-    updatedAt: now,
-  };
-  db.raw.run(
-    'INSERT INTO payments (id, merchant_id, merchant_name, currency, amount, fee_bps, status, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
-    [payment.id, payment.merchantId, payment.merchantName, currency, payment.amount, payment.feeBps, 'created', now, now]
+  const feeBps = input.feeBps ?? 250;
+  if (!Number.isSafeInteger(feeBps) || feeBps < 0 || feeBps > 5000) {
+    throw new LedgerError('feeBps must be an integer between 0 and 5000', 'INVALID_FEE_BPS', 400);
+  }
+  if (!input.merchantId.trim() || !input.merchantName.trim()) {
+    throw new LedgerError('merchantId and merchantName are required', 'INVALID_MERCHANT', 400);
+  }
+
+  const { result, replayed } = await maybeIdempotent(
+    ledgerDb,
+    idempotencyKey,
+    'payment:create',
+    {
+      merchantId: input.merchantId,
+      merchantName: input.merchantName,
+      currency,
+      amount: input.amount,
+      feeBps,
+    },
+    201,
+    () => {
+      ensureChartOfAccounts(ledgerDb, currency);
+      const now = new Date().toISOString();
+      const record: PaymentRecord = {
+        id: input.id ?? `pay_${crypto.randomUUID().slice(0, 12)}`,
+        merchantId: input.merchantId.trim(),
+        merchantName: input.merchantName.trim(),
+        currency,
+        amount: input.amount,
+        authorizedAmount: 0,
+        holdRemaining: 0,
+        capturedAmount: 0,
+        settledAmount: 0,
+        refundedAmount: 0,
+        refundedFeeAmount: 0,
+        feeBps,
+        platformFeeAmount: 0,
+        disputedAmount: 0,
+        disputeFeeAmount: 0,
+        status: 'created',
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      ledgerDb.transaction((tx) => {
+        tx.insert(payments).values(record).run();
+      });
+      return record;
+    }
   );
-  return { payment };
+
+  return {
+    payment: result,
+    journalEntries: getPaymentJournalEntries(ledgerDb, result.id),
+    replayed,
+  };
 }
 
-export async function transitionPayment(
-  db: RawLedgerDatabase,
-  paymentId: string,
-  input: { action: PaymentAction; amount?: number; finalCapture?: boolean }
-): Promise<{ payment: PaymentRecord }> {
-  const current = getPayment(db, paymentId);
-  const plan = planPaymentTransition(current, input);
-  const coa = ensureChartOfAccounts(db, current.currency);
-  const now = new Date().toISOString();
+function postTransitionEntries(
+  ledgerDb: LedgerDatabase,
+  payment: PaymentRecord,
+  plan: TransitionPlan,
+  action: PaymentAction,
+  now: string
+): JournalEntryWithLines[] {
+  const coa = ensureChartOfAccounts(ledgerDb, payment.currency);
+  const postedEntries: JournalEntryWithLines[] = [];
 
-  if (input.action === 'authorize') {
-    postJournalEntry(db, {
-      reference: current.id,
-      description: `Authorization hold for ${current.merchantName}`,
-      currency: current.currency,
-      entryKind: 'pending',
-      postedAt: now,
-      lines: [
-        { accountId: coa[STANDARD_ACCOUNT_CODES.AUTH_HOLD_RECEIVABLE].id, side: 'debit', amount: plan.actionAmount },
-        { accountId: coa[STANDARD_ACCOUNT_CODES.PENDING_AUTH_HOLD].id, side: 'credit', amount: plan.actionAmount },
-      ],
-    });
-  } else if (input.action === 'capture') {
-    if (plan.releaseHoldAmount > 0) {
-      postJournalEntry(db, {
-        reference: current.id,
-        description: `Release hold on capture (${current.id})`,
-        currency: current.currency,
+  if (action === 'authorize') {
+    postedEntries.push(
+      postJournalEntry(ledgerDb, {
+        reference: payment.id,
+        description: `Authorization hold for ${payment.merchantName}`,
+        currency: payment.currency,
         entryKind: 'pending',
         postedAt: now,
         lines: [
-          { accountId: coa[STANDARD_ACCOUNT_CODES.PENDING_AUTH_HOLD].id, side: 'debit', amount: plan.releaseHoldAmount },
-          { accountId: coa[STANDARD_ACCOUNT_CODES.AUTH_HOLD_RECEIVABLE].id, side: 'credit', amount: plan.releaseHoldAmount },
+          { accountId: coa[STANDARD_ACCOUNT_CODES.AUTH_HOLD_RECEIVABLE].id, side: 'debit', amount: plan.actionAmount },
+          { accountId: coa[STANDARD_ACCOUNT_CODES.PENDING_AUTH_HOLD].id, side: 'credit', amount: plan.actionAmount },
         ],
-      });
-    }
-    postJournalEntry(db, {
-      reference: current.id,
-      description: `Capture payment for ${current.merchantName}`,
-      currency: current.currency,
-      entryKind: 'posted',
-      postedAt: now,
-      lines: [
-        { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'debit', amount: plan.actionAmount },
-        { accountId: coa[STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE].id, side: 'credit', amount: plan.netMerchantDelta },
-        ...(plan.platformFeeDelta > 0
-          ? [{ accountId: coa[STANDARD_ACCOUNT_CODES.PLATFORM_FEE_REVENUE].id, side: 'credit' as const, amount: plan.platformFeeDelta }]
-          : []),
-      ],
-    });
-  } else if (input.action === 'settle') {
-    postJournalEntry(db, {
-      reference: current.id,
-      description: `Settle merchant payable (${current.merchantName})`,
-      currency: current.currency,
-      entryKind: 'posted',
-      postedAt: now,
-      lines: [
-        { accountId: coa[STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE].id, side: 'debit', amount: plan.actionAmount },
-        { accountId: coa[STANDARD_ACCOUNT_CODES.SETTLEMENT_BANK_CLEARING].id, side: 'credit', amount: plan.actionAmount },
-      ],
-    });
-  } else if (input.action === 'refund') {
-    const liabilityCode =
-      current.settledAmount > 0 ? STANDARD_ACCOUNT_CODES.SETTLEMENT_BANK_CLEARING : STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE;
-    const feeRev = Math.abs(plan.platformFeeDelta);
-    postJournalEntry(db, {
-      reference: current.id,
-      description: `Refund payment (${current.merchantName})`,
-      currency: current.currency,
-      entryKind: 'posted',
-      postedAt: now,
-      lines: [
-        { accountId: coa[liabilityCode].id, side: 'debit', amount: Math.abs(plan.netMerchantDelta) },
-        ...(feeRev > 0 ? [{ accountId: coa[STANDARD_ACCOUNT_CODES.PLATFORM_FEE_REVENUE].id, side: 'debit' as const, amount: feeRev }] : []),
-        { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'credit', amount: plan.actionAmount },
-      ],
-    });
-
-  } else if (input.action === 'dispute') {
-    postJournalEntry(db, {
-      reference: current.id,
-      description: `Chargeback reserve (${current.merchantName})`,
-      currency: current.currency,
-      entryKind: 'posted',
-      postedAt: now,
-      lines: [
-        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE].id, side: 'debit', amount: plan.actionAmount + plan.disputeFeeAmount },
-        { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'credit', amount: plan.actionAmount },
-        ...(plan.disputeFeeAmount > 0 ? [{ accountId: coa[STANDARD_ACCOUNT_CODES.DISPUTE_FEE_REVENUE].id, side: 'credit' as const, amount: plan.disputeFeeAmount }] : []),
-      ],
-    });
-  } else if (input.action === 'resolve_dispute_won') {
-    postJournalEntry(db, {
-      reference: current.id,
-      description: `Dispute won (${current.merchantName})`,
-      currency: current.currency,
-      entryKind: 'posted',
-      postedAt: now,
-      lines: [
-        { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'debit', amount: plan.actionAmount },
-        ...(plan.disputeFeeAmount > 0 ? [{ accountId: coa[STANDARD_ACCOUNT_CODES.DISPUTE_FEE_REVENUE].id, side: 'debit' as const, amount: plan.disputeFeeAmount }] : []),
-        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE].id, side: 'credit', amount: plan.actionAmount + plan.disputeFeeAmount },
-      ],
-    });
-  } else if (input.action === 'resolve_dispute_lost') {
-    postJournalEntry(db, {
-      reference: current.id,
-      description: `Dispute lost write-off (${current.merchantName})`,
-      currency: current.currency,
-      entryKind: 'posted',
-      postedAt: now,
-      lines: [
-        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_WRITEOFF_EXPENSE].id, side: 'debit', amount: plan.actionAmount + plan.disputeFeeAmount },
-        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE].id, side: 'credit', amount: plan.actionAmount + plan.disputeFeeAmount },
-      ],
-    });
+      })
+    );
+    return postedEntries;
   }
 
-  const next = { ...current, ...plan.updates, version: current.version + 1, updatedAt: now };
-  db.raw.run(
-    'UPDATE payments SET status = ?, authorized_amount = ?, hold_remaining = ?, captured_amount = ?, settled_amount = ?, refunded_amount = ?, refunded_fee_amount = ?, platform_fee_amount = ?, disputed_amount = ?, dispute_fee_amount = ?, version = ?, updated_at = ? WHERE id = ?',
-    [next.status, next.authorizedAmount, next.holdRemaining, next.capturedAmount, next.settledAmount, next.refundedAmount, next.refundedFeeAmount, next.platformFeeAmount, next.disputedAmount, next.disputeFeeAmount, next.version, now, paymentId]
+  if (action === 'capture') {
+    if (plan.releaseHoldAmount > 0) {
+      postedEntries.push(
+        postJournalEntry(ledgerDb, {
+          reference: payment.id,
+          description: `Release authorization hold on capture (${payment.id})`,
+          currency: payment.currency,
+          entryKind: 'pending',
+          postedAt: now,
+          lines: [
+            { accountId: coa[STANDARD_ACCOUNT_CODES.PENDING_AUTH_HOLD].id, side: 'debit', amount: plan.releaseHoldAmount },
+            { accountId: coa[STANDARD_ACCOUNT_CODES.AUTH_HOLD_RECEIVABLE].id, side: 'credit', amount: plan.releaseHoldAmount },
+          ],
+        })
+      );
+    }
+
+    const lines: JournalLineInput[] = [
+      { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'debit', amount: plan.actionAmount },
+      { accountId: coa[STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE].id, side: 'credit', amount: plan.netMerchantDelta },
+    ];
+    if (plan.platformFeeDelta > 0) {
+      lines.push({
+        accountId: coa[STANDARD_ACCOUNT_CODES.PLATFORM_FEE_REVENUE].id,
+        side: 'credit',
+        amount: plan.platformFeeDelta,
+      });
+    }
+
+    postedEntries.push(
+      postJournalEntry(ledgerDb, {
+        reference: payment.id,
+        description: `Capture payment for ${payment.merchantName}`,
+        currency: payment.currency,
+        entryKind: 'posted',
+        postedAt: now,
+        lines,
+      })
+    );
+    return postedEntries;
+  }
+
+  if (action === 'settle') {
+    if (plan.releaseHoldAmount > 0) {
+      postedEntries.push(
+        postJournalEntry(ledgerDb, {
+          reference: payment.id,
+          description: `Release remaining authorization hold on settlement (${payment.id})`,
+          currency: payment.currency,
+          entryKind: 'pending',
+          postedAt: now,
+          lines: [
+            { accountId: coa[STANDARD_ACCOUNT_CODES.PENDING_AUTH_HOLD].id, side: 'debit', amount: plan.releaseHoldAmount },
+            { accountId: coa[STANDARD_ACCOUNT_CODES.AUTH_HOLD_RECEIVABLE].id, side: 'credit', amount: plan.releaseHoldAmount },
+          ],
+        })
+      );
+    }
+
+    postedEntries.push(
+      postJournalEntry(ledgerDb, {
+        reference: payment.id,
+        description: `Settle merchant payable to bank clearing (${payment.merchantName})`,
+        currency: payment.currency,
+        entryKind: 'posted',
+        postedAt: now,
+        lines: [
+          { accountId: coa[STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE].id, side: 'debit', amount: plan.actionAmount },
+          { accountId: coa[STANDARD_ACCOUNT_CODES.SETTLEMENT_BANK_CLEARING].id, side: 'credit', amount: plan.actionAmount },
+        ],
+      })
+    );
+    return postedEntries;
+  }
+
+  if (action === 'refund') {
+    const sourceLiabilityCode =
+      payment.settledAmount > 0
+        ? STANDARD_ACCOUNT_CODES.SETTLEMENT_BANK_CLEARING
+        : STANDARD_ACCOUNT_CODES.MERCHANT_PAYABLE;
+
+    const feeReversal = Math.abs(plan.platformFeeDelta);
+    const merchantReversal = Math.abs(plan.netMerchantDelta);
+    const lines: JournalLineInput[] = [
+      { accountId: coa[sourceLiabilityCode].id, side: 'debit', amount: merchantReversal },
+    ];
+    if (feeReversal > 0) {
+      lines.push({
+        accountId: coa[STANDARD_ACCOUNT_CODES.PLATFORM_FEE_REVENUE].id,
+        side: 'debit',
+        amount: feeReversal,
+      });
+    }
+    lines.push({
+      accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id,
+      side: 'credit',
+      amount: plan.actionAmount,
+    });
+
+    postedEntries.push(
+      postJournalEntry(ledgerDb, {
+        reference: payment.id,
+        description: `Refund payment to cardholder (${payment.merchantName})`,
+        currency: payment.currency,
+        entryKind: 'posted',
+        postedAt: now,
+        lines,
+      })
+    );
+    return postedEntries;
+  }
+
+  if (action === 'dispute') {
+    const reserveTotal = plan.actionAmount + plan.disputeFeeAmount;
+    const lines: JournalLineInput[] = [
+      { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE].id, side: 'debit', amount: reserveTotal },
+      { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'credit', amount: plan.actionAmount },
+    ];
+    if (plan.disputeFeeAmount > 0) {
+      lines.push({
+        accountId: coa[STANDARD_ACCOUNT_CODES.DISPUTE_FEE_REVENUE].id,
+        side: 'credit',
+        amount: plan.disputeFeeAmount,
+      });
+    }
+
+    postedEntries.push(
+      postJournalEntry(ledgerDb, {
+        reference: payment.id,
+        description: `Chargeback escrow reserve (${payment.merchantName})`,
+        currency: payment.currency,
+        entryKind: 'posted',
+        postedAt: now,
+        lines,
+      })
+    );
+    return postedEntries;
+  }
+
+  if (action === 'resolve_dispute_won') {
+    const reserveTotal = plan.actionAmount + plan.disputeFeeAmount;
+    const lines: JournalLineInput[] = [
+      { accountId: coa[STANDARD_ACCOUNT_CODES.CARD_NETWORK_CLEARING].id, side: 'debit', amount: plan.actionAmount },
+    ];
+    if (plan.disputeFeeAmount > 0) {
+      lines.push({
+        accountId: coa[STANDARD_ACCOUNT_CODES.DISPUTE_FEE_REVENUE].id,
+        side: 'debit',
+        amount: plan.disputeFeeAmount,
+      });
+    }
+    lines.push({
+      accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE].id,
+      side: 'credit',
+      amount: reserveTotal,
+    });
+
+    postedEntries.push(
+      postJournalEntry(ledgerDb, {
+        reference: payment.id,
+        description: `Dispute won, release chargeback escrow (${payment.merchantName})`,
+        currency: payment.currency,
+        entryKind: 'posted',
+        postedAt: now,
+        lines,
+      })
+    );
+    return postedEntries;
+  }
+
+  const writeOffTotal = plan.actionAmount + plan.disputeFeeAmount;
+  postedEntries.push(
+    postJournalEntry(ledgerDb, {
+      reference: payment.id,
+      description: `Dispute lost, write off chargeback escrow (${payment.merchantName})`,
+      currency: payment.currency,
+      entryKind: 'posted',
+      postedAt: now,
+      lines: [
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_WRITEOFF_EXPENSE].id, side: 'debit', amount: writeOffTotal },
+        { accountId: coa[STANDARD_ACCOUNT_CODES.CHARGEBACK_ESCROW_RESERVE].id, side: 'credit', amount: writeOffTotal },
+      ],
+    })
   );
-  return { payment: next };
+  return postedEntries;
+}
+
+export async function transitionPayment(
+  ledgerDb: LedgerDatabase,
+  paymentId: string,
+  input: TransitionPaymentInput,
+  idempotencyKey?: string
+): Promise<PaymentMutationResult> {
+  const { result, replayed } = await maybeIdempotent(
+    ledgerDb,
+    idempotencyKey,
+    `payment:${input.action}:${paymentId}`,
+    {
+      paymentId,
+      action: input.action,
+      amount: input.amount ?? null,
+      finalCapture: input.finalCapture ?? null,
+      feePolicy: input.feePolicy ?? null,
+      disputeFee: input.disputeFee ?? null,
+    },
+    200,
+    () => {
+      return ledgerDb.transaction((tx) => {
+        const current = tx.select().from(payments).where(eq(payments.id, paymentId)).get();
+        if (!current) {
+          throw new LedgerError(`Payment not found: ${paymentId}`, 'PAYMENT_NOT_FOUND', 404);
+        }
+
+        const plan = planPaymentTransition(current, input);
+        const now = new Date().toISOString();
+
+        const createdEntries = postTransitionEntries(ledgerDb, current, plan, input.action, now);
+
+        const updatedRows = tx
+          .update(payments)
+          .set({
+            ...plan.updates,
+            version: current.version + 1,
+            updatedAt: now,
+          })
+          .where(and(eq(payments.id, paymentId), eq(payments.version, current.version)))
+          .returning()
+          .all();
+
+        if (updatedRows.length === 0) {
+          throw new VersionConflictError(`Concurrent update detected on payment ${paymentId}`);
+        }
+
+        return {
+          payment: updatedRows[0],
+          entries: createdEntries,
+        };
+      });
+    }
+  );
+
+  return {
+    payment: result.payment,
+    journalEntries: getPaymentJournalEntries(ledgerDb, result.payment.id),
+    replayed,
+  };
 }
