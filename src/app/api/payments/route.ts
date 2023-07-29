@@ -80,7 +80,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const ledgerDb = await getDefaultLedgerDatabase();
     await ensureSeededLedger(ledgerDb);
-    const idempotencyKey = undefined;
+    const idempotencyKey = request.headers.get('idempotency-key') ?? undefined;
     const rawBody = await request.json();
 
     if (rawBody && typeof rawBody === 'object' && 'action' in rawBody && 'paymentId' in rawBody) {
