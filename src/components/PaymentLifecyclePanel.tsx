@@ -164,7 +164,7 @@ export function PaymentLifecyclePanel({
       </div>
 
       <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="text-sm font-semibold text-slate-900">Payment Lifecycle Actions</h3>
+        <h3 className="text-sm font-semibold text-slate-900">State-Machine &amp; Idempotency Simulator</h3>
         <p className="mt-0.5 text-xs text-slate-500">
           Reusing the same Idempotency-Key with identical inputs replays the cached result; mutating parameters returns HTTP 409.
         </p>
