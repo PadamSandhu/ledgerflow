@@ -55,6 +55,41 @@ export async function ensureSeededLedger(ledgerDb: LedgerDatabase): Promise<bool
     'seed-cascade-refund-002'
   );
 
+  const p3 = await createPayment(
+    ledgerDb,
+    {
+      id: 'pay_harborview_003',
+      merchantId: 'merch_harborview_clinic',
+      merchantName: 'Harborview Medical Clinic',
+      currency: 'USD',
+      amount: 35000,
+      feeBps: 290,
+    },
+    'seed-harborview-create-003'
+  );
+  await transitionPayment(ledgerDb, p3.payment.id, { action: 'authorize' }, 'seed-harborview-auth-003');
+  await transitionPayment(ledgerDb, p3.payment.id, { action: 'capture' }, 'seed-harborview-cap-003');
+  await transitionPayment(ledgerDb, p3.payment.id, { action: 'settle' }, 'seed-harborview-settle-003');
+  await transitionPayment(
+    ledgerDb,
+    p3.payment.id,
+    { action: 'dispute', amount: 35000, disputeFee: 1500 },
+    'seed-harborview-dispute-003'
+  );
+
+  const p4 = await createPayment(
+    ledgerDb,
+    {
+      id: 'pay_summit_004',
+      merchantId: 'merch_summit_cloud',
+      merchantName: 'Summit Cloud Computing',
+      currency: 'EUR',
+      amount: 49900,
+      feeBps: 240,
+    },
+    'seed-summit-create-004'
+  );
+  await transitionPayment(ledgerDb, p4.payment.id, { action: 'authorize' }, 'seed-summit-auth-004');
 
   return true;
 }
