@@ -83,3 +83,53 @@ apiUiSuite('GET and POST /api/payments support create, transition, idempotent re
   assert.is(invalidTransitionRes.status, 422);
 });
 
+apiUiSuite('GET and POST /api/ledger/reconcile verify balance and reject unbalanced manual journal', async () => {
+  resetDefaultLedgerDatabaseForTests();
+
+  const res = await getReconcileHandler();
+  assert.is(res.status, 200);
+  const data = await res.json();
+  assert.is(data.report.isBalanced, true);
+  assert.ok(data.accounts.length >= 12);
+
+  const usdAccounts = data.accounts.filter((a: { currency: string }) => a.currency === 'USD');
+  const cash = usdAccounts.find((a: { code: string }) => a.code === '1000');
+  const equity = usdAccounts.find((a: { code: string }) => a.code === '3000');
+
+  const postBalanced = await postReconcileHandler(
+    new Request('http://localhost:3000/api/ledger/reconcile', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        reference: 'manual_float_01',
+        description: 'Seed USD equity reserve',
+        currency: 'USD',
+        lines: [
+          { accountId: cash.id, side: 'debit', amount: 25000 },
+          { accountId: equity.id, side: 'credit', amount: 25000 },
+        ],
+      }),
+    })
+  );
+  assert.is(postBalanced.status, 201);
+  const postData = await postBalanced.json();
+  assert.is(postData.report.isBalanced, true);
+
+  const postUnbalanced = await postReconcileHandler(
+    new Request('http://localhost:3000/api/ledger/reconcile', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        reference: 'manual_bad_01',
+        description: 'Unbalanced entry',
+        currency: 'USD',
+        lines: [
+          { accountId: cash.id, side: 'debit', amount: 25000 },
+          { accountId: equity.id, side: 'credit', amount: 24000 },
+        ],
+      }),
+    })
+  );
+  assert.is(postUnbalanced.status, 422);
+});
+
