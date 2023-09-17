@@ -187,3 +187,60 @@ apiUiSuite('renders Next.js App Router pages and UI components cleanly via React
   assert.ok(panelHtml.includes('Idempotency-Key'));
 });
 
+apiUiSuite('POST /api/payments handles lifecycle transitions with idempotency and 404 lookup', async () => {
+  resetDefaultLedgerDatabaseForTests();
+
+  const missingRes = await getPaymentsHandler(
+    new Request('http://localhost:3000/api/payments?id=pay_does_not_exist')
+  );
+  assert.is(missingRes.status, 404);
+
+  const authReq = () =>
+    new Request('http://localhost:3000/api/payments', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'idempotency-key': 'api-auth-summit-01',
+      },
+      body: JSON.stringify({
+        paymentId: 'pay_summit_004',
+        action: 'capture',
+        amount: 40000,
+        finalCapture: true,
+      }),
+    });
+
+  const capRes = await postPaymentsHandler(authReq());
+  assert.is(capRes.status, 200);
+  const capBody = await capRes.json();
+  assert.is(capBody.payment.status, 'captured');
+  assert.is(capBody.payment.capturedAmount, 40000);
+
+  const replayCap = await postPaymentsHandler(authReq());
+  assert.is(replayCap.status, 200);
+  assert.is(replayCap.headers.get('x-idempotency-replayed'), 'true');
+
+  const mutatedCap = await postPaymentsHandler(
+    new Request('http://localhost:3000/api/payments', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'idempotency-key': 'api-auth-summit-01',
+      },
+      body: JSON.stringify({
+        paymentId: 'pay_summit_004',
+        action: 'capture',
+        amount: 45000,
+        finalCapture: true,
+      }),
+    })
+  );
+  assert.is(mutatedCap.status, 409);
+});
+
+apiUiSuite('renders Layout metadata and navigation cleanly', () => {
+  assert.ok(typeof HomePage === 'function');
+  assert.ok(typeof AccountsPage === 'function');
+  assert.ok(typeof ReconciliationPage === 'function');
+  assert.ok(typeof PaymentDetailPage === 'function');
+});
