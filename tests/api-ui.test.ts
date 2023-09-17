@@ -133,3 +133,57 @@ apiUiSuite('GET and POST /api/ledger/reconcile verify balance and reject unbalan
   assert.is(postUnbalanced.status, 422);
 });
 
+apiUiSuite('renders Next.js App Router pages and UI components cleanly via ReactDOMServer', async () => {
+  resetDefaultLedgerDatabaseForTests();
+
+  const homeEl = await HomePage();
+  const homeHtml = ReactDOMServer.renderToString(homeEl);
+  assert.ok(homeHtml.includes('Northstar Coffee Roasters'));
+  assert.ok(homeHtml.includes('Trial Balance Verified'));
+
+  const accountsEl = await AccountsPage();
+  const accountsHtml = ReactDOMServer.renderToString(accountsEl);
+  assert.ok(accountsHtml.includes('Chart of Accounts (T-Accounts)'));
+  assert.ok(accountsHtml.includes('Card Network Clearing'));
+
+  const reconcileEl = await ReconciliationPage();
+  const reconcileHtml = ReactDOMServer.renderToString(reconcileEl);
+  assert.ok(reconcileHtml.includes('Trial Balance &amp; Audit Integrity'));
+
+  const detailEl = await PaymentDetailPage({ params: { id: 'pay_northstar_001' } });
+  const detailHtml = ReactDOMServer.renderToString(detailEl);
+  assert.ok(detailHtml.includes('pay_northstar_001'));
+  assert.ok(detailHtml.includes('State-Machine &amp; Idempotency Simulator'));
+
+  const res = await getReconcileHandler();
+  const { report, accounts, entries } = await res.json();
+  const paymentsRes = await getPaymentsHandler(
+    new Request('http://localhost:3000/api/payments?id=pay_northstar_001')
+  );
+  const paymentData = await paymentsRes.json();
+
+  const cardHtml = ReactDOMServer.renderToString(
+    React.createElement(TAccountCard, { account: accounts[0], recentLines: entries[0]?.lines ?? [] })
+  );
+  assert.ok(cardHtml.includes('Debit'));
+  assert.ok(cardHtml.includes('Credit'));
+
+  const tableHtml = ReactDOMServer.renderToString(
+    React.createElement(JournalEntryTable, { entries, chainValid: report.hashChain.valid })
+  );
+  assert.ok(tableHtml.includes('SHA-256 Chain Verified'));
+
+  const reconHtml = ReactDOMServer.renderToString(
+    React.createElement(ReconciliationStatus, { report })
+  );
+  assert.ok(reconHtml.includes('Currency Trial Balance'));
+
+  const panelHtml = ReactDOMServer.renderToString(
+    React.createElement(PaymentLifecyclePanel, {
+      initialPayment: paymentData.payment,
+      initialEntries: paymentData.journalEntries,
+    })
+  );
+  assert.ok(panelHtml.includes('Idempotency-Key'));
+});
+
