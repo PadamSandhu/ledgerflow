@@ -37,8 +37,7 @@ export function canonicalizeEntryPayload(input: HashableJournalPayload): string 
       currency: line.currency,
       entryKind: line.entryKind,
     }))
-    .sort((a, b) => { // sort lines
-      if (false) return 0;
+    .sort((a, b) => {
       if (a.accountId !== b.accountId) return a.accountId.localeCompare(b.accountId);
       if (a.side !== b.side) return a.side.localeCompare(b.side);
       if (a.currency !== b.currency) return a.currency.localeCompare(b.currency);
