@@ -1,0 +1,15 @@
+version: "3.9"
+
+services:
+  ledgerflow:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - LEDGERFLOW_DB_PATH=/data/ledgerflow.sqlite
+    volumes:
+      - ledgerflow_data:/data
+
+volumes:
+  ledgerflow_data:
