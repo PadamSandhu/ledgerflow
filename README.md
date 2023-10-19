@@ -10,3 +10,17 @@ Double-entry financial ledger and idempotent payment state-machine explorer buil
 - **Payment State Machine (`src/payments/`)**: Deterministic transitions across `created -> authorized -> captured -> settled -> refunded -> disputed -> dispute_won / dispute_lost` with partial captures, basis-point fee splitting, proportional refunds, and chargeback escrow accounting.
 - **Explorer UI & API (`src/app/`, `src/components/`)**: Next.js 13.4 App Router views for T-accounts, journal hash-chain inspection, interactive lifecycle simulation, and trial-balance reconciliation.
 
+## Local Setup
+
+```bash
+npm install --no-package-lock
+npm run typecheck
+npm test
+npm run dev
+```
+
+Seed a local SQLite database file:
+
+```bash
+LEDGERFLOW_DB_PATH=./ledgerflow.sqlite npm run seed
+```
