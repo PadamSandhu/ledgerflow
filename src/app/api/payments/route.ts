@@ -10,6 +10,8 @@ import {
   transitionPayment,
 } from '../../../payments/service';
 
+export const dynamic = 'force-dynamic';
+
 const createSchema = z.object({
   merchantId: z.string().min(1),
   merchantName: z.string().min(1),
