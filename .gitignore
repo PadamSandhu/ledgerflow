@@ -2,7 +2,15 @@ node_modules/
 package-lock.json
 .next/
 dist/
+dist-test/
 coverage/
 *.db
 *.sqlite
+*.sqlite3
+.venv/
+__pycache__/
+.pytest_cache/
 .env
+.env.local
+next-env.d.ts
+tsconfig.tsbuildinfo
