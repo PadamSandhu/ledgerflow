@@ -7,6 +7,8 @@ import { executeIdempotent } from '../../../../ledger/idempotency';
 import { runReconciliation } from '../../../../ledger/reconcile';
 import { LedgerError } from '../../../../ledger/types';
 
+export const dynamic = 'force-dynamic';
+
 const journalRequestSchema = z.object({
   reference: z.string().min(1),
   description: z.string().min(1),
