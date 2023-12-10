@@ -9,6 +9,8 @@ import { formatMinorUnits, statusBadgeTone, truncateHash } from '../lib/format';
 import { listPayments } from '../payments/service';
 import { JournalEntryTable } from '../components/JournalEntryTable';
 
+export const dynamic = 'force-dynamic';
+
 export default async function HomePage() {
   const ledgerDb = await getDefaultLedgerDatabase();
   await ensureSeededLedger(ledgerDb);

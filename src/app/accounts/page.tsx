@@ -7,6 +7,8 @@ import { runReconciliation } from '../../ledger/reconcile';
 import { TAccountCard } from '../../components/TAccountCard';
 import { JournalEntryTable } from '../../components/JournalEntryTable';
 
+export const dynamic = 'force-dynamic';
+
 export default async function AccountsPage() {
   const ledgerDb = await getDefaultLedgerDatabase();
   await ensureSeededLedger(ledgerDb);
