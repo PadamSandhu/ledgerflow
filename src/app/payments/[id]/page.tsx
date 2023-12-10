@@ -8,6 +8,8 @@ import { LedgerError } from '../../../ledger/types';
 import { getPayment, getPaymentJournalEntries } from '../../../payments/service';
 import { PaymentLifecyclePanel } from '../../../components/PaymentLifecyclePanel';
 
+export const dynamic = 'force-dynamic';
+
 export default async function PaymentDetailPage({ params }: { params: { id: string } }) {
   const ledgerDb = await getDefaultLedgerDatabase();
   await ensureSeededLedger(ledgerDb);

@@ -7,6 +7,8 @@ import { runReconciliation } from '../../ledger/reconcile';
 import { ReconciliationStatus } from '../../components/ReconciliationStatus';
 import { JournalEntryTable } from '../../components/JournalEntryTable';
 
+export const dynamic = 'force-dynamic';
+
 export default async function ReconciliationPage() {
   const ledgerDb = await getDefaultLedgerDatabase();
   await ensureSeededLedger(ledgerDb);
