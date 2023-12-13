@@ -98,7 +98,7 @@ export function createAccount(
     .select()
     .from(accounts)
     .where(and(eq(accounts.code, input.code), eq(accounts.currency, currency)))
-    .get();
+    .all()[0];
 
   if (existing) {
     throw new LedgerError(`Account ${input.code} (${currency}) already exists`, 'DUPLICATE_ACCOUNT', 409);
@@ -128,7 +128,7 @@ export function createAccount(
 }
 
 export function getAccountById(ledgerDb: LedgerDatabase, id: string): LedgerAccount {
-  const row = ledgerDb.db.select().from(accounts).where(eq(accounts.id, id)).get();
+  const row = ledgerDb.db.select().from(accounts).where(eq(accounts.id, id)).all()[0];
   if (!row) {
     throw new LedgerError(`Account not found: ${id}`, 'ACCOUNT_NOT_FOUND', 404);
   }
@@ -141,7 +141,7 @@ export function getAccountByCode(ledgerDb: LedgerDatabase, code: string, currenc
     .select()
     .from(accounts)
     .where(and(eq(accounts.code, code), eq(accounts.currency, normalizedCurrency)))
-    .get();
+    .all()[0];
   if (!row) {
     throw new LedgerError(`Account ${code} (${normalizedCurrency}) not found`, 'ACCOUNT_NOT_FOUND', 404);
   }
@@ -178,7 +178,7 @@ export function ensureChartOfAccounts(ledgerDb: LedgerDatabase, currency = 'USD'
         .select()
         .from(accounts)
         .where(and(eq(accounts.code, template.code), eq(accounts.currency, normalizedCurrency)))
-        .get();
+        .all()[0];
 
       if (existing) {
         result[template.code] = mapAccountRow(existing);
