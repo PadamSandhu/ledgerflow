@@ -220,7 +220,7 @@ export function postJournalEntry(ledgerDb: LedgerDatabase, request: PostJournalR
       .from(journalEntries)
       .orderBy(desc(journalEntries.sequence))
       .limit(1)
-      .get();
+      .all()[0];
 
     const nextSequence = latest ? latest.sequence + 1 : 1;
     const prevHash = latest ? latest.entryHash : GENESIS_HASH;
