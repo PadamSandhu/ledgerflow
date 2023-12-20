@@ -68,7 +68,7 @@ export async function executeIdempotent<T>(
       .select()
       .from(idempotencyRecords)
       .where(eq(idempotencyRecords.key, key))
-      .get();
+      .all()[0];
 
     if (existing) {
       if (existing.status === 'in_progress') {
