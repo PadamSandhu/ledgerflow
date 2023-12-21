@@ -98,7 +98,10 @@ CREATE TABLE IF NOT EXISTS idempotency_records (
 let sqlJsPromise: Promise<SqlJsStatic> | null = null;
 
 function resolveSqlWasmPath(file: string): string {
-  const candidates = [path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', file)];
+  const candidates = [
+    path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', file),
+    path.join(__dirname, '..', '..', 'node_modules', 'sql.js', 'dist', file),
+  ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
       return candidate;
