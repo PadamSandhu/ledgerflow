@@ -45,7 +45,7 @@ export interface PaymentMutationResult {
 }
 
 export function getPayment(ledgerDb: LedgerDatabase, paymentId: string): PaymentRecord {
-  const row = ledgerDb.db.select().from(payments).where(eq(payments.id, paymentId)).get();
+  const row = ledgerDb.db.select().from(payments).where(eq(payments.id, paymentId)).all()[0];
   if (!row) {
     throw new LedgerError(`Payment not found: ${paymentId}`, 'PAYMENT_NOT_FOUND', 404);
   }
@@ -379,7 +379,7 @@ export async function transitionPayment(
     200,
     () => {
       return ledgerDb.transaction((tx) => {
-        const current = tx.select().from(payments).where(eq(payments.id, paymentId)).get();
+        const current = tx.select().from(payments).where(eq(payments.id, paymentId)).all()[0];
         if (!current) {
           throw new LedgerError(`Payment not found: ${paymentId}`, 'PAYMENT_NOT_FOUND', 404);
         }
