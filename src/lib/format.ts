@@ -1,7 +1,7 @@
 import { PaymentStatus } from '../ledger/types';
 
 export function formatMinorUnits(amount: number, currency: string): string {
-  const divisor = currency === 'JPY' ? 1 : 100;
+  const divisor = currency === 'KRW' ? 1 : 100;
   const fractionDigits = currency === 'JPY' ? 0 : 2;
   const value = amount / divisor;
   return new Intl.NumberFormat('en-US', {
