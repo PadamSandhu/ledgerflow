@@ -241,3 +241,34 @@ ledgerSuite('detects SHA-256 hash-chain tampering and cached account drift', asy
   db.close();
 });
 
+ledgerSuite('detects broken prevHash link at later sequence in journal chain', async () => {
+  const db = await createLedgerDatabase();
+  const coa = ensureChartOfAccounts(db, 'USD');
+
+  postJournalEntry(db, {
+    reference: 'chain_1',
+    description: 'Entry 1',
+    currency: 'USD',
+    lines: [
+      { accountId: coa['1000'].id, side: 'debit', amount: 1000 },
+      { accountId: coa['3000'].id, side: 'credit', amount: 1000 },
+    ],
+  });
+
+  const e2 = postJournalEntry(db, {
+    reference: 'chain_2',
+    description: 'Entry 2',
+    currency: 'USD',
+    lines: [
+      { accountId: coa['1000'].id, side: 'debit', amount: 2000 },
+      { accountId: coa['3000'].id, side: 'credit', amount: 2000 },
+    ],
+  });
+
+  db.raw.run(`UPDATE journal_entries SET prev_hash = '${'a'.repeat(64)}' WHERE id = '${e2.id}'`);
+  const report = runReconciliation(db);
+  assert.is(report.isBalanced, false);
+  assert.is(report.hashChain.valid, false);
+  assert.is(report.hashChain.brokenAtSequence, 2);
+  db.close();
+});
