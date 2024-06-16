@@ -274,3 +274,33 @@ paymentsSuite('conserves platform fee pennies across consecutive partial refunds
   db.close();
 });
 
+paymentsSuite('blocks dispute resolution outside disputed state and capture after settle', async () => {
+  const db = await createLedgerDatabase();
+  const { payment } = await createPayment(db, {
+    merchantId: 'merch_sound',
+    merchantName: 'Sound Marine Instruments',
+    currency: 'USD',
+    amount: 15000,
+  });
+
+  await transitionPayment(db, payment.id, { action: 'authorize' });
+  await transitionPayment(db, payment.id, { action: 'capture', amount: 10000, finalCapture: false });
+  await transitionPayment(db, payment.id, { action: 'settle' });
+
+  let captureAfterSettleRejected = false;
+  try {
+    await transitionPayment(db, payment.id, { action: 'capture', amount: 2000 });
+  } catch (err) {
+    captureAfterSettleRejected = err instanceof InvalidPaymentTransitionError;
+  }
+  assert.is(captureAfterSettleRejected, true);
+
+  let resolveWithoutDisputeRejected = false;
+  try {
+    await transitionPayment(db, payment.id, { action: 'resolve_dispute_won' });
+  } catch (err) {
+    resolveWithoutDisputeRejected = err instanceof InvalidPaymentTransitionError;
+  }
+  assert.is(resolveWithoutDisputeRejected, true);
+  db.close();
+});
