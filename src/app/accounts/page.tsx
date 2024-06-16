@@ -22,8 +22,8 @@ export default async function AccountsPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900">Chart of Accounts (T-Accounts)</h1>
-        <p className="mt-1 text-sm text-slate-600">
+        <h1 className="text-xl font-semibold tracking-tight text-[#15211c]">Chart of Accounts (T-Accounts)</h1>
+        <p className="mt-1 text-sm text-[#54635b]">
           Normal balance enforcement across assets, liabilities, equity, revenue, and chargeback expense accounts.
         </p>
       </div>

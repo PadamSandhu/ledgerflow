@@ -1,0 +1,36 @@
+direction: right
+
+req: Payment Request
+idem: "Idempotency Guard (409)"
+fsm: Payment FSM
+
+schema: "SQLite + Drizzle (Atomic Tx)" {
+  grid-columns: 2
+  horizontal-gap: 64
+  payments: {
+    shape: sql-table
+    id: text {constraint: primary-key}
+    merchant_id: text
+    status: text
+    amount_cents: int
+    captured_cents: int
+    fee_bps: int
+  }
+
+  journal_postings: {
+    shape: sql-table
+    seq: int {constraint: primary-key}
+    account_code: text
+    debit_cents: int
+    credit_cents: int
+    prev_hash: text
+    entry_hash: text
+  }
+}
+
+reconcile: Reconcile Verifier
+
+req -> idem: "Idempotency-Key"
+idem -> fsm: valid key
+fsm -> schema: atomic tx
+schema -> reconcile: "zero-sum & SHA-256"

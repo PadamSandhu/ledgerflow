@@ -14,7 +14,7 @@ export function ReconciliationStatus({ report }: ReconciliationStatusProps) {
       <div
         className={`flex flex-wrap items-center justify-between gap-4 rounded-lg border p-4 ${
           report.isBalanced
-            ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+            ? 'border-[#065f46]/25 bg-[#ecfdf5] text-[#064e3b]'
             : 'border-rose-300 bg-rose-50 text-rose-950'
         }`}
       >
@@ -40,48 +40,48 @@ export function ReconciliationStatus({ report }: ReconciliationStatusProps) {
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium uppercase tracking-wider text-slate-500">Posted Totals</div>
+        <div className="rounded-lg border border-[#e5e2d9] bg-white p-4">
+          <div className="text-xs font-medium uppercase tracking-wider text-[#627068]">Posted Totals</div>
           <div className="mt-2 flex items-baseline justify-between font-mono text-sm">
-            <span className="text-slate-600">Debits</span>
-            <span className="font-semibold tabular-nums text-slate-900">{report.totalDebits}</span>
+            <span className="text-[#4a5750]">Debits</span>
+            <span className="font-semibold tabular-nums text-[#15211c]">{report.totalDebits}</span>
           </div>
           <div className="mt-1 flex items-baseline justify-between font-mono text-sm">
-            <span className="text-slate-600">Credits</span>
-            <span className="font-semibold tabular-nums text-slate-900">{report.totalCredits}</span>
+            <span className="text-[#4a5750]">Credits</span>
+            <span className="font-semibold tabular-nums text-[#15211c]">{report.totalCredits}</span>
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium uppercase tracking-wider text-slate-500">Pending Hold Totals</div>
+        <div className="rounded-lg border border-[#e5e2d9] bg-white p-4">
+          <div className="text-xs font-medium uppercase tracking-wider text-[#627068]">Pending Hold Totals</div>
           <div className="mt-2 flex items-baseline justify-between font-mono text-sm">
-            <span className="text-slate-600">Pending Debits</span>
-            <span className="font-semibold tabular-nums text-slate-900">{report.totalPendingDebits}</span>
+            <span className="text-[#4a5750]">Pending Debits</span>
+            <span className="font-semibold tabular-nums text-[#15211c]">{report.totalPendingDebits}</span>
           </div>
           <div className="mt-1 flex items-baseline justify-between font-mono text-sm">
-            <span className="text-slate-600">Pending Credits</span>
-            <span className="font-semibold tabular-nums text-slate-900">{report.totalPendingCredits}</span>
+            <span className="text-[#4a5750]">Pending Credits</span>
+            <span className="font-semibold tabular-nums text-[#15211c]">{report.totalPendingCredits}</span>
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium uppercase tracking-wider text-slate-500">Account Drift Check</div>
-          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+        <div className="rounded-lg border border-[#e5e2d9] bg-white p-4">
+          <div className="text-xs font-medium uppercase tracking-wider text-[#627068]">Account Drift Check</div>
+          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#065f46]">
             {report.accountMismatches.length}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
+          <div className="mt-1 text-xs text-[#627068]">
             Cached vs raw ledger-line balance mismatches
           </div>
         </div>
       </div>
 
       {currencies.length > 0 && (
-        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-          <div className="border-b border-slate-200 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-slate-600">
+        <div className="overflow-hidden rounded-lg border border-[#e5e2d9] bg-white">
+          <div className="border-b border-[#e5e2d9] bg-[#f4f2ec] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#54635b]">
             Currency Trial Balance
           </div>
-          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+          <table className="min-w-full divide-y divide-[#e5e2d9] text-left text-xs">
+            <thead className="bg-[#fafaf7] text-[11px] uppercase tracking-wider text-[#627068]">
               <tr>
                 <th className="px-4 py-2">Currency</th>
                 <th className="px-4 py-2">Posted Debits</th>

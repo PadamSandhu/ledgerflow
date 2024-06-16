@@ -4,6 +4,8 @@
 
 @layer base {
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    background-color: #fafaf7;
+    color: #15211c;
+    @apply antialiased;
   }
 }

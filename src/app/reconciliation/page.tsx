@@ -21,10 +21,10 @@ export default async function ReconciliationPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+        <h1 className="text-xl font-semibold tracking-tight text-[#15211c]">
           Trial Balance &amp; Audit Integrity
         </h1>
-        <p className="mt-1 text-sm text-slate-600">
+        <p className="mt-1 text-sm text-[#54635b]">
           Full verification comparing aggregate debits vs credits, recomputing account balances from raw lines, and validating the SHA-256 journal chain.
         </p>
       </div>
